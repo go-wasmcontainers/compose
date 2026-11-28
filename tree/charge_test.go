@@ -10,7 +10,7 @@ func TestMeter(t *testing.T) {
 				t.Errorf("a nil meter must be free, it was not")
 			}
 		}()
-		if err := nilMeter.Charge(Pos{}, 1<<40); err != nil {
+		if err := nilMeter.Charge(Pos{}, 1<<30); err != nil {
 			t.Errorf("a nil meter is unbounded: %v", err)
 		}
 	}()

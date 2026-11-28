@@ -24,8 +24,13 @@ func TestMeter(t *testing.T) {
 	if err := m.Charge(Pos{}, int(^uint(0)>>1)); err == nil {
 		t.Fatal("a charge of MaxInt accepted")
 	}
-	if err := m.Charge(Pos{}, 1); err == nil {
-		t.Fatal("a refused meter forgot it was refused")
+	// A refusal bills nothing: the caller that ignores it is not helped by
+	// a meter that stays refused, and a smaller charge still fits.
+	if err := m.Charge(Pos{}, 11); err == nil || m.Used() != 0 {
+		t.Fatalf("refused charge billed: used %d, err %v", m.Used(), err)
+	}
+	if err := m.Charge(Pos{}, 1); err != nil {
+		t.Fatalf("a smaller charge after a refusal: %v", err)
 	}
 }
 

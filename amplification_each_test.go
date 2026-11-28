@@ -50,8 +50,8 @@ func TestBudgetChargesIncludeEnvFiles(t *testing.T) {
 		fmt.Fprintf(&root, "  - path: f%d.yaml\n    env_file: big.env\n", i)
 	}
 	files["compose.yaml"] = root.String() + "services:\n  web:\n    image: hello\n"
-	if _, err := loadOnly(files); err == nil {
-		t.Fatal("20 MiB of env file values accepted")
+	if _, err := loadOnly(files); err == nil || !strings.Contains(err.Error(), "bytes") {
+		t.Fatalf("20 MiB of env file values: %v", err)
 	}
 }
 

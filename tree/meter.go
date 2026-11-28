@@ -36,18 +36,12 @@ func (m *Meter) Charge(p Pos, n int) error {
 }
 
 // Size is the bytes a node holds: its text, its keys, and NodeCost per node.
-// It saturates, so it cannot overflow.
 func Size(n *Node) int {
-	const sat = int(^uint(0)>>1) / 4
 	var total int
 	Walk(n, func(c *Node) bool {
 		total += NodeCost + len(c.Text)
 		for _, e := range c.Entries {
 			total += len(e.Key)
-		}
-		if total > sat {
-			total = sat
-			return false
 		}
 		return true
 	})

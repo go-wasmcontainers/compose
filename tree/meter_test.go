@@ -29,6 +29,23 @@ func TestMeter(t *testing.T) {
 	}
 }
 
+// Each charge of a reader is held on its own: the node charge by a document
+// whose bytes are few, the byte charge by one whose nodes are few.
+func TestReadersChargeTheMeter(t *testing.T) {
+	nodes := Limits{Meter: NewMeter(NodeCost)}
+	if _, err := ParseYAML("n.yaml", []byte("k: v\n"), nodes); err == nil {
+		t.Error("2 nodes in a budget of 1 accepted")
+	}
+	bytesOnly := Limits{Meter: NewMeter(2*NodeCost + 50)}
+	if _, err := ParseYAML("b.yaml", []byte("k: vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv\n"), bytesOnly); err == nil {
+		t.Error("62 bytes in a budget of 50 accepted")
+	}
+	ok := Limits{Meter: NewMeter(2*NodeCost + 50)}
+	if _, err := ParseYAML("o.yaml", []byte("k: vvvvvvvvvvvv\n"), ok); err != nil {
+		t.Errorf("a document inside the budget: %v", err)
+	}
+}
+
 func TestSize(t *testing.T) {
 	root := NewMap(Pos{})
 	root.Set("kk", NewString("vvv", Pos{}))

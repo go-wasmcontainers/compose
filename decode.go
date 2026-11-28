@@ -727,6 +727,9 @@ func (l *loader) serviceEnv(n *tree.Node, where string) (map[string]string, erro
 				return nil, tree.Errorf(it.Pos, "%s: %v", p, err)
 			}
 			for _, v := range vars {
+				if err := l.charge(it.Pos, len(v.Name)+len(v.Value)); err != nil {
+					return nil, err
+				}
 				env[v.Name] = v.Value
 			}
 		}

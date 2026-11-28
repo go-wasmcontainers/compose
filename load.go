@@ -327,13 +327,10 @@ func (l *loader) interpolate(p *parsed, env map[string]string) error {
 				err = tree.Errorf(n.Pos, "%v", e)
 				return false
 			}
-			// What a substitution adds over the text already charged.
-			if len(v) > len(n.Text) {
-				if err = l.charge(n.Pos, len(v)-len(n.Text)); err != nil {
-					return false
-				}
-			}
+			// The substituted value is a new string: bill it.
+			err = l.charge(n.Pos, len(v))
 			n.Text = v
+			return err == nil
 		}
 		return true
 	})

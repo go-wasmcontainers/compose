@@ -284,7 +284,11 @@ type Limits struct {
 	// Meter, when set, is the one budget of a whole load: every scalar read
 	// is charged to it as well as to the file's own, so the files of a
 	// project (includes, extends) are summed, not each judged alone. Load
-	// sets it; a caller of the readers may leave it nil.
+	// creates one (of MaxExpanded bytes) when it is nil. A Meter the caller
+	// sets is used as given and never reset: its Max is the budget of the
+	// load, not MaxExpanded, and it may be shared across loads. Marshal
+	// still checks MaxExpanded on its own. A caller of the readers may leave
+	// it nil.
 	Meter *Meter
 }
 

@@ -49,6 +49,10 @@ type Options struct {
 	// Profiles are the active profiles (with COMPOSE_PROFILES).
 	Profiles []string
 	// Limits bound each file read; zero fields take tree.DefaultLimits.
+	// Limits.Meter is the one budget of the whole load. Left nil, Load makes
+	// one of MaxExpanded bytes. A Meter the caller sets is used as given and
+	// never reset: its Max is the budget (not MaxExpanded), and it may be
+	// shared across loads. Marshal still checks MaxExpanded.
 	Limits tree.Limits
 }
 

@@ -7,7 +7,7 @@ func TestMeter(t *testing.T) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				t.Errorf("a nil meter panics: %v", r)
+				t.Errorf("a nil meter must be free, it was not")
 			}
 		}()
 		if err := nilMeter.Charge(Pos{}, 1<<40); err != nil {

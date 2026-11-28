@@ -4,9 +4,16 @@ import "testing"
 
 func TestMeter(t *testing.T) {
 	var nilMeter *Meter
-	if err := nilMeter.Charge(Pos{}, 1<<40); err != nil {
-		t.Fatalf("a nil meter is unbounded: %v", err)
-	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("a nil meter panics: %v", r)
+			}
+		}()
+		if err := nilMeter.Charge(Pos{}, 1<<40); err != nil {
+			t.Errorf("a nil meter is unbounded: %v", err)
+		}
+	}()
 	m := NewMeter(10)
 	if err := m.Charge(Pos{}, 10); err != nil {
 		t.Fatalf("exactly the bound: %v", err)

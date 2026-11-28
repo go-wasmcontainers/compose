@@ -118,7 +118,12 @@ type loader struct {
 	warnings []string
 	warned   map[string]bool
 	files    int
+	// lim is the file limits with the one Meter of this Load in it.
+	lim tree.Limits
 }
+
+// charge bills n bytes to the Load's one budget.
+func (l *loader) charge(p tree.Pos, n int) error { return l.lim.Meter.Charge(p, n) }
 
 func (l *loader) warn(format string, a ...any) {
 	w := fmt.Sprintf(format, a...)
@@ -139,6 +144,8 @@ func Load(opt Options) (*Project, error) {
 	}
 	opt.WorkingDir = path.Clean(opt.WorkingDir)
 	l := &loader{opt: opt, warned: map[string]bool{}}
+	l.lim = opt.Limits.WithDefaults()
+	l.lim.Meter = tree.NewMeter(l.lim.MaxExpanded)
 	files, err := l.discover()
 	if err != nil {
 		return nil, err
@@ -168,6 +175,7 @@ func Load(opt Options) (*Project, error) {
 	p.WorkingDir = opt.WorkingDir
 	p.Files = files
 	p.Environment = l.env
+	p.maxExpanded = l.lim.MaxExpanded
 	if err := l.applyProfiles(p); err != nil {
 		return nil, err
 	}
@@ -241,6 +249,9 @@ func (l *loader) environment(dir string, envFiles []string, explicit map[string]
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 		for _, v := range vars {
+			if err := l.charge(tree.Pos{File: p}, len(v.Name)+len(v.Value)); err != nil {
+				return nil, err
+			}
 			env[v.Name] = v.Value
 		}
 	}
@@ -267,7 +278,7 @@ func (l *loader) parse(name string, env map[string]string) (*parsed, error) {
 	if err != nil {
 		return nil, err
 	}
-	lim := l.opt.Limits.WithDefaults()
+	lim := l.lim
 	data, err := readFile(l.opt.FS, name, lim.MaxBytes)
 	if err != nil {
 		return nil, err
@@ -296,10 +307,11 @@ func (l *loader) interpolate(p *parsed, env map[string]string) error {
 	if p.fmt == fmtHCL {
 		return nil
 	}
-	lim := l.opt.Limits.WithDefaults()
+	lim := l.lim
 	in := &interp.Interpolator{
 		Lookup:    func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		MaxString: lim.MaxString,
+		Budget:    lim.MaxExpanded,
 		Unset: func(name string) {
 			l.warn("the %q variable is not set: using an empty string", name)
 		},
@@ -314,6 +326,12 @@ func (l *loader) interpolate(p *parsed, env map[string]string) error {
 			if e != nil {
 				err = tree.Errorf(n.Pos, "%v", e)
 				return false
+			}
+			// What a substitution adds over the text already charged.
+			if len(v) > len(n.Text) {
+				if err = l.charge(n.Pos, len(v)-len(n.Text)); err != nil {
+					return false
+				}
 			}
 			n.Text = v
 		}

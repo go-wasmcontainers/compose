@@ -720,14 +720,11 @@ func (l *loader) serviceEnv(n *tree.Node, where string) (map[string]string, erro
 				}
 				continue
 			}
-			data, err := readFile(l.opt.FS, p, envFileMaxBytes)
-			if err != nil {
-				return nil, tree.Errorf(it.Pos, "%v", err)
-			}
 			// Every read is billed, a file of comments included, and the same
 			// file read again is billed again.
-			if err := l.charge(it.Pos, len(data)); err != nil {
-				return nil, err
+			data, err := readFile(l.opt.FS, p, envFileMaxBytes, func(n int) error { return l.charge(it.Pos, n) })
+			if err != nil {
+				return nil, tree.Errorf(it.Pos, "%v", err)
 			}
 			vars, err := dotenv.Parse(string(data), lookup, raw)
 			if err != nil {

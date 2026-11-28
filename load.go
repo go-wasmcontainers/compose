@@ -145,7 +145,9 @@ func Load(opt Options) (*Project, error) {
 	opt.WorkingDir = path.Clean(opt.WorkingDir)
 	l := &loader{opt: opt, warned: map[string]bool{}}
 	l.lim = opt.Limits.WithDefaults()
-	l.lim.Meter = tree.NewMeter(l.lim.MaxExpanded)
+	if l.lim.Meter == nil { // a caller's Meter is respected: it may share one across loads
+		l.lim.Meter = tree.NewMeter(l.lim.MaxExpanded)
+	}
 	files, err := l.discover()
 	if err != nil {
 		return nil, err
@@ -240,11 +242,8 @@ func (l *loader) environment(dir string, envFiles []string, explicit map[string]
 			}
 			continue
 		}
-		data, err := readFile(l.opt.FS, p, envFileMaxBytes)
+		data, err := readFile(l.opt.FS, p, envFileMaxBytes, func(n int) error { return l.charge(tree.Pos{File: p}, n) })
 		if err != nil {
-			return nil, err
-		}
-		if err := l.charge(tree.Pos{File: p}, len(data)); err != nil {
 			return nil, err
 		}
 		vars, err := dotenv.Parse(string(data), lookup, false)
@@ -282,7 +281,8 @@ func (l *loader) parse(name string, env map[string]string) (*parsed, error) {
 		return nil, err
 	}
 	lim := l.lim
-	data, err := readFile(l.opt.FS, name, lim.MaxBytes)
+	data, err := readFile(l.opt.FS, name, lim.MaxBytes, nil)
+	used0 := lim.Meter.Used()
 	if err != nil {
 		return nil, err
 	}
@@ -300,6 +300,14 @@ func (l *loader) parse(name string, env map[string]string) (*parsed, error) {
 	}
 	if p.doc.Kind != tree.Map {
 		return nil, tree.Errorf(p.doc.Pos, "a Compose file is a mapping, found a %s", p.doc.Kind)
+	}
+	// A file is billed at least for its own bytes, once: what its nodes
+	// already cost counts, and a file of comments (no node) is not free to
+	// read again and again.
+	if short := len(data) - (lim.Meter.Used() - used0); short > 0 {
+		if err := l.charge(tree.Pos{File: name}, short); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
@@ -331,7 +339,9 @@ func (l *loader) interpolate(p *parsed, env map[string]string) error {
 				return false
 			}
 			// The substituted value is a new string: bill it.
-			err = l.charge(n.Pos, len(v))
+			if len(v) > len(n.Text) { // the reader billed the text as written: bill what the substitution adds
+				err = l.charge(n.Pos, len(v)-len(n.Text))
+			}
 			n.Text = v
 			return err == nil
 		}

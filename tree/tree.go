@@ -276,10 +276,24 @@ type Limits struct {
 	MaxNodes int
 	// MaxString is the longest scalar, also after interpolation (1 MiB).
 	MaxString int
+	// MaxExpanded is the most scalar bytes (keys included) a file may expand
+	// to, aliases counted at every use (16 MiB). MaxNodes counts nodes, not
+	// their size: one 512 KiB scalar aliased 1000 times is a 522 KiB file,
+	// 1000 nodes, and half a GiB.
+	MaxExpanded int
+	// Meter, when set, is the one budget of a whole load: every scalar read
+	// is charged to it as well as to the file's own, so the files of a
+	// project (includes, extends) are summed, not each judged alone. Load
+	// creates one (of MaxExpanded bytes) when it is nil. A Meter the caller
+	// sets is used as given and never reset: its Max is the budget of the
+	// load, not MaxExpanded, and it may be shared across loads. Marshal
+	// still checks MaxExpanded on its own. A caller of the readers may leave
+	// it nil.
+	Meter *Meter
 }
 
 // DefaultLimits are the bounds used when a field is zero.
-var DefaultLimits = Limits{MaxBytes: 4 << 20, MaxDepth: 64, MaxNodes: 1 << 18, MaxString: 1 << 20}
+var DefaultLimits = Limits{MaxBytes: 4 << 20, MaxDepth: 64, MaxNodes: 1 << 18, MaxString: 1 << 20, MaxExpanded: 16 << 20}
 
 // WithDefaults fills the zero fields.
 func (l Limits) WithDefaults() Limits {
@@ -295,6 +309,9 @@ func (l Limits) WithDefaults() Limits {
 	if l.MaxString <= 0 {
 		l.MaxString = DefaultLimits.MaxString
 	}
+	if l.MaxExpanded <= 0 {
+		l.MaxExpanded = DefaultLimits.MaxExpanded
+	}
 	return l
 }
 
@@ -302,6 +319,7 @@ func (l Limits) WithDefaults() Limits {
 type budget struct {
 	lim   Limits
 	nodes int
+	bytes int
 	file  string
 }
 
@@ -313,12 +331,19 @@ func (b *budget) node(p Pos, depth int) error {
 	if depth > b.lim.MaxDepth {
 		return Errorf(p, "nesting deeper than %d levels", b.lim.MaxDepth)
 	}
-	return nil
+	return b.lim.Meter.Charge(p, NodeCost)
 }
 
 func (b *budget) str(p Pos, s string) error {
 	if len(s) > b.lim.MaxString {
 		return Errorf(p, "scalar longer than %d bytes", b.lim.MaxString)
+	}
+	if err := b.lim.Meter.Charge(p, len(s)); err != nil {
+		return err
+	}
+	b.bytes += len(s)
+	if b.bytes > b.lim.MaxExpanded {
+		return Errorf(p, "document expands to more than %d bytes of scalars (YAML aliases are counted at every use)", b.lim.MaxExpanded)
 	}
 	return nil
 }

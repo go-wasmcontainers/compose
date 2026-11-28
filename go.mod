@@ -1,6 +1,6 @@
 module github.com/go-wasmcontainers/compose
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/go-wasmcontainers/build v0.4.0

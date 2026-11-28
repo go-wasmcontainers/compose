@@ -29,6 +29,15 @@ const (
 // gives the same model back (the round trip is tested for all three).
 func Marshal(p *Project, f Format) ([]byte, error) {
 	t := p.Tree()
+	// What the load admitted fits the budget; a Project built or changed by
+	// hand is held to twice it before anything is encoded.
+	max := p.maxExpanded
+	if max <= 0 {
+		max = tree.DefaultLimits.MaxExpanded
+	}
+	if n := tree.Size(t); n > 2*max {
+		return nil, fmt.Errorf("the project is %d bytes, more than the %d a document may hold", n, 2*max)
+	}
 	switch f {
 	case YAML:
 		return marshalYAML(t)

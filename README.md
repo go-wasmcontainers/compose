@@ -334,6 +334,11 @@ playground loads one from a page.
   cannot leave it either. Build contexts and `dockerfile` paths too; remote
   (Git URL) build contexts are refused. **No host bind mounts**: a WebAssembly engine has
   no host filesystem to share (in a browser there is none).
+- **One expansion budget per load** (16 MiB by default, `Limits.MaxExpanded`):
+  every file read (includes and `extends` files too), each scalar at every
+  alias use, each interpolated value and each copy an `extends` makes is
+  charged before it is allocated. An env-file is charged for its bytes when it
+  is read, and again for its values when they are parsed.
 - **Fuzzed** in CI: the YAML, JSON and HCL2 readers, the interpolator, the
   env-file parser, and `Load` with its round trip through the three
   formats. `govulncheck` runs on every change.

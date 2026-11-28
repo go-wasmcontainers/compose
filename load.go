@@ -49,6 +49,10 @@ type Options struct {
 	// Profiles are the active profiles (with COMPOSE_PROFILES).
 	Profiles []string
 	// Limits bound each file read; zero fields take tree.DefaultLimits.
+	// Limits.Meter is the one budget of the whole load. Left nil, Load makes
+	// one of MaxExpanded bytes. A Meter the caller sets is used as given and
+	// never reset: its Max is the budget (not MaxExpanded), and it may be
+	// shared across loads. Marshal still checks MaxExpanded.
 	Limits tree.Limits
 }
 
@@ -118,7 +122,12 @@ type loader struct {
 	warnings []string
 	warned   map[string]bool
 	files    int
+	// lim is the file limits with the one Meter of this Load in it.
+	lim tree.Limits
 }
+
+// charge bills n bytes to the Load's one budget.
+func (l *loader) charge(p tree.Pos, n int) error { return l.lim.Meter.Charge(p, n) }
 
 func (l *loader) warn(format string, a ...any) {
 	w := fmt.Sprintf(format, a...)
@@ -139,6 +148,10 @@ func Load(opt Options) (*Project, error) {
 	}
 	opt.WorkingDir = path.Clean(opt.WorkingDir)
 	l := &loader{opt: opt, warned: map[string]bool{}}
+	l.lim = opt.Limits.WithDefaults()
+	if l.lim.Meter == nil { // a caller's Meter is respected: it may share one across loads
+		l.lim.Meter = tree.NewMeter(l.lim.MaxExpanded)
+	}
 	files, err := l.discover()
 	if err != nil {
 		return nil, err
@@ -168,6 +181,7 @@ func Load(opt Options) (*Project, error) {
 	p.WorkingDir = opt.WorkingDir
 	p.Files = files
 	p.Environment = l.env
+	p.maxExpanded = l.lim.MaxExpanded
 	if err := l.applyProfiles(p); err != nil {
 		return nil, err
 	}
@@ -232,7 +246,7 @@ func (l *loader) environment(dir string, envFiles []string, explicit map[string]
 			}
 			continue
 		}
-		data, err := readFile(l.opt.FS, p, envFileMaxBytes)
+		data, err := readFile(l.opt.FS, p, envFileMaxBytes, func(n int) error { return l.charge(tree.Pos{File: p}, n) })
 		if err != nil {
 			return nil, err
 		}
@@ -241,6 +255,9 @@ func (l *loader) environment(dir string, envFiles []string, explicit map[string]
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 		for _, v := range vars {
+			if err := l.charge(tree.Pos{File: p}, len(v.Name)+len(v.Value)); err != nil {
+				return nil, err
+			}
 			env[v.Name] = v.Value
 		}
 	}
@@ -267,8 +284,9 @@ func (l *loader) parse(name string, env map[string]string) (*parsed, error) {
 	if err != nil {
 		return nil, err
 	}
-	lim := l.opt.Limits.WithDefaults()
-	data, err := readFile(l.opt.FS, name, lim.MaxBytes)
+	lim := l.lim
+	data, err := readFile(l.opt.FS, name, lim.MaxBytes, nil)
+	used0 := lim.Meter.Used()
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +305,14 @@ func (l *loader) parse(name string, env map[string]string) (*parsed, error) {
 	if p.doc.Kind != tree.Map {
 		return nil, tree.Errorf(p.doc.Pos, "a Compose file is a mapping, found a %s", p.doc.Kind)
 	}
+	// A file is billed at least for its own bytes, once: what its nodes
+	// already cost counts, and a file of comments (no node) is not free to
+	// read again and again.
+	if short := len(data) - (lim.Meter.Used() - used0); short > 0 {
+		if err := l.charge(tree.Pos{File: name}, short); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -296,10 +322,11 @@ func (l *loader) interpolate(p *parsed, env map[string]string) error {
 	if p.fmt == fmtHCL {
 		return nil
 	}
-	lim := l.opt.Limits.WithDefaults()
+	lim := l.lim
 	in := &interp.Interpolator{
 		Lookup:    func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		MaxString: lim.MaxString,
+		Budget:    lim.MaxExpanded,
 		Unset: func(name string) {
 			l.warn("the %q variable is not set: using an empty string", name)
 		},
@@ -315,7 +342,12 @@ func (l *loader) interpolate(p *parsed, env map[string]string) error {
 				err = tree.Errorf(n.Pos, "%v", e)
 				return false
 			}
+			// The substituted value is a new string: bill it.
+			if len(v) > len(n.Text) { // the reader billed the text as written: bill what the substitution adds
+				err = l.charge(n.Pos, len(v)-len(n.Text))
+			}
 			n.Text = v
+			return err == nil
 		}
 		return true
 	})

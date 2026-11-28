@@ -29,6 +29,10 @@ type Project struct {
 	// Warnings are what was accepted but is not applied (unsupported
 	// attributes, unset variables).
 	Warnings []string `json:"-"`
+
+	// maxExpanded is the bound the project was loaded under, which Marshal
+	// applies to what it writes (0: tree.DefaultLimits.MaxExpanded).
+	maxExpanded int
 }
 
 // ServiceNames returns the enabled services' names, sorted.

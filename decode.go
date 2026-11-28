@@ -315,7 +315,9 @@ func (l *loader) service(name string, n *tree.Node) (*Service, error) {
 			s.Build.Args = map[string]*string{}
 			for _, e := range a.Entries {
 				if e.Value == nil || e.Value.Kind == tree.Null {
-					if v, ok := l.env[e.Key]; ok {
+					if v, ok := l.env[e.Key]; ok && l.charge(e.KeyPos, len(e.Key)+len(v)) != nil {
+						return nil, tree.Errorf(e.KeyPos, "the project expands to more than %d bytes", l.lim.MaxExpanded)
+					} else if ok {
 						s.Build.Args[e.Key] = &v
 					} else {
 						s.Build.Args[e.Key] = nil
@@ -718,7 +720,9 @@ func (l *loader) serviceEnv(n *tree.Node, where string) (map[string]string, erro
 				}
 				continue
 			}
-			data, err := readFile(l.opt.FS, p, envFileMaxBytes)
+			// Every read is billed, a file of comments included, and the same
+			// file read again is billed again.
+			data, err := readFile(l.opt.FS, p, envFileMaxBytes, func(n int) error { return l.charge(it.Pos, n) })
 			if err != nil {
 				return nil, tree.Errorf(it.Pos, "%v", err)
 			}
@@ -727,6 +731,9 @@ func (l *loader) serviceEnv(n *tree.Node, where string) (map[string]string, erro
 				return nil, tree.Errorf(it.Pos, "%s: %v", p, err)
 			}
 			for _, v := range vars {
+				if err := l.charge(it.Pos, len(v.Name)+len(v.Value)); err != nil {
+					return nil, err
+				}
 				env[v.Name] = v.Value
 			}
 		}
@@ -737,7 +744,9 @@ func (l *loader) serviceEnv(n *tree.Node, where string) (map[string]string, erro
 		}
 		for _, en := range e.Entries {
 			if en.Value == nil || en.Value.Kind == tree.Null {
-				if v, ok := l.env[en.Key]; ok {
+				if v, ok := l.env[en.Key]; ok && l.charge(en.KeyPos, len(en.Key)+len(v)) != nil {
+					return nil, tree.Errorf(en.KeyPos, "the project expands to more than %d bytes", l.lim.MaxExpanded)
+				} else if ok {
 					env[en.Key] = v
 				} else {
 					delete(env, en.Key)

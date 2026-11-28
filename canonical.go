@@ -641,6 +641,12 @@ func (l *loader) resolveExtends(doc *tree.Node, dir string) error {
 		if err != nil {
 			return nil, tree.Errorf(ext.Pos, "%v", err)
 		}
+		// The merge copies the base and the service: bill both before
+		// copying, so a service extended many times is refused at the copy
+		// that passes the budget, not after the last one.
+		if err := l.charge(ext.Pos, tree.Size(base)+tree.Size(svc)); err != nil {
+			return nil, err
+		}
 		own := svc.Clone()
 		own.Delete("extends")
 		merged := mergeNodes(clean(base.Clone()), own, []string{"services", name})

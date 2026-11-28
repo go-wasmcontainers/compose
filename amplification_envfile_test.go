@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // A file of comments yields no variables, so only billing the READ of the
@@ -39,21 +40,34 @@ func TestAmplificationIncludeEnvFileOfComments(t *testing.T) {
 // A variable passed through by bare name is billed at every use, so Load
 // refuses what Marshal would have.
 func TestAmplificationBareNameEnvironment(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("services:\n")
-	for i := 0; i < 40; i++ {
-		fmt.Fprintf(&b, "  s%d:\n    image: hello\n    environment:\n      BIG:\n", i)
-	}
-	err, n := loadAndMarshal(t, map[string]string{"compose.yaml": b.String()}, map[string]string{"BIG": strings.Repeat("A", 1<<20-1)})
-	mustRefuse(t, err, n, expandedWant)
+	bareName(t, "    image: hello\n    environment:\n      BIG:\n")
 }
 
 func TestAmplificationBareNameBuildArg(t *testing.T) {
+	bareName(t, "    build:\n      context: .\n      args:\n        BIG:\n")
+}
+
+// 20 MiB: over the bound of Load, under the twice-the-bound Marshal allows,
+// so only the charge at the bare name makes Load itself refuse.
+func bareName(t *testing.T, service string) {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("services:\n")
-	for i := 0; i < 40; i++ {
-		fmt.Fprintf(&b, "  s%d:\n    build:\n      context: .\n      args:\n        BIG:\n", i)
+	for i := 0; i < 20; i++ {
+		fmt.Fprintf(&b, "  s%d:\n%s", i, service)
 	}
-	err, n := loadAndMarshal(t, map[string]string{"compose.yaml": b.String()}, map[string]string{"BIG": strings.Repeat("A", 1<<20-1)})
-	mustRefuse(t, err, n, expandedWant)
+	fsys := fstest.MapFS{"compose.yaml": &fstest.MapFile{Data: []byte(b.String())}}
+	_, err := Load(Options{FS: fsys, DefaultName: "demo", Environment: map[string]string{"BIG": strings.Repeat("A", 1<<20-1)}})
+	if err == nil || !strings.Contains(err.Error(), expandedWant) {
+		t.Fatalf("20 MiB of bare-name values: %v", err)
+	}
+	b.Reset()
+	b.WriteString("services:\n")
+	for i := 0; i < 4; i++ {
+		fmt.Fprintf(&b, "  s%d:\n%s", i, service)
+	}
+	fsys = fstest.MapFS{"compose.yaml": &fstest.MapFile{Data: []byte(b.String())}}
+	if _, err := Load(Options{FS: fsys, DefaultName: "demo", Environment: map[string]string{"BIG": strings.Repeat("A", 1<<20-1)}}); err != nil {
+		t.Fatalf("4 MiB of bare-name values: %v", err)
+	}
 }

@@ -244,6 +244,9 @@ func (l *loader) environment(dir string, envFiles []string, explicit map[string]
 		if err != nil {
 			return nil, err
 		}
+		if err := l.charge(tree.Pos{File: p}, len(data)); err != nil {
+			return nil, err
+		}
 		vars, err := dotenv.Parse(string(data), lookup, false)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)

@@ -47,8 +47,9 @@ func TestAmplificationBareNameBuildArg(t *testing.T) {
 	bareName(t, "    build:\n      context: .\n      args:\n        BIG:\n")
 }
 
-// 20 MiB: over the bound of Load, under the twice-the-bound Marshal allows,
-// so only the charge at the bare name makes Load itself refuse.
+// 20 MiB is over the bound of Load. The written form of the loaded project is
+// checked too, at the end of Load, so the refusal must not be that one: the
+// charge at the bare name has to stop the decoding where the name is.
 func bareName(t *testing.T, service string) {
 	t.Helper()
 	var b strings.Builder
@@ -60,6 +61,9 @@ func bareName(t *testing.T, service string) {
 	_, err := Load(Options{FS: fsys, DefaultName: "demo", Environment: map[string]string{"BIG": strings.Repeat("A", 1<<20-1)}})
 	if err == nil || !strings.Contains(err.Error(), expandedWant) {
 		t.Fatalf("20 MiB of bare-name values: %v", err)
+	}
+	if strings.Contains(err.Error(), "written out") || !strings.HasPrefix(err.Error(), "compose.yaml:") {
+		t.Fatalf("refused after decoding, not at the bare name: %v", err)
 	}
 	b.Reset()
 	b.WriteString("services:\n")

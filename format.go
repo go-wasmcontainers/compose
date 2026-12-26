@@ -25,8 +25,10 @@ const (
 	HCL  Format = "hcl"
 )
 
-// Marshal writes the normalised model in a format; loading the result
-// gives the same model back (the round trip is tested for all three).
+// Marshal writes the normalised model in a format. It writes every project
+// Load returns, and loading the result gives the same model back, provided
+// the result is within Limits.MaxBytes, the bound on a file that is read (the
+// round trip is tested for all three).
 func Marshal(p *Project, f Format) ([]byte, error) {
 	t := p.Tree()
 	// What the load admitted fits the budget; a Project built or changed by

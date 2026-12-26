@@ -36,12 +36,13 @@ func TestBudgetBillsEachScalarOnce(t *testing.T) {
 }
 
 // A file at the default node limit with small scalars loaded before the
-// budget and still does: 262144 nodes of small text is well inside it.
+// budget and still does: 65536 nodes of small text is well inside it.
 func TestBudgetAdmitsAFileAtMaxNodes(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("services:\n  web:\n    image: hello\n    command:\n")
-	// 3 nodes so far (root map, services map, web map) + image + command seq.
-	for i := 0; i < tree.DefaultLimits.MaxNodes-8; i++ {
+	// 3 nodes so far (root map, services map, web map) + image + command seq,
+	// and a few the written form adds (the name, ...), held to MaxNodes too.
+	for i := 0; i < tree.DefaultLimits.MaxNodes-16; i++ {
 		b.WriteString("      - a\n")
 	}
 	if _, err := loadOnly(map[string]string{"compose.yaml": b.String()}); err != nil {

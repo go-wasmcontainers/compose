@@ -93,8 +93,9 @@ func (c *yconv) conv(n *yaml.Node, depth int) (*Node, error) {
 		if err != nil {
 			return nil, err
 		}
-		// The alias is where the value is used: report it there.
-		out = out.Clone()
+		// The alias is where the value is used: report it there. conv built
+		// out anew (and billed it), so it needs no copy; a copy here would be
+		// unbilled, and one more at each level of nested aliases.
 		out.Pos = p
 		return out, nil
 	case yaml.ScalarNode:

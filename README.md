@@ -316,7 +316,7 @@ wctr, which links that client already, the loader is the difference.
 Compose files are untrusted input: a teacher hands one to a class, the
 playground loads one from a page.
 
-- **Bounded readers**: 4 MiB per file, 64 levels of nesting, 262144 nodes
+- **Bounded readers**: 4 MiB per file, 64 levels of nesting, 65536 nodes
   after YAML alias expansion (the "billion laughs" document is refused, not
   expanded), 1 MiB per scalar, 64 MiB for all interpolations of a file
   together, 64 files per load (with `include` and `extends`), 8 levels of
@@ -335,10 +335,13 @@ playground loads one from a page.
   (Git URL) build contexts are refused. **No host bind mounts**: a WebAssembly engine has
   no host filesystem to share (in a browser there is none).
 - **One expansion budget per load** (16 MiB by default, `Limits.MaxExpanded`):
-  every file read (includes and `extends` files too), each scalar at every
-  alias use, each interpolated value and each copy an `extends` makes is
-  charged before it is allocated. An env-file is charged for its bytes when it
-  is read, and again for its values when they are parsed.
+  every file read (includes and `extends` files too), each node (what a copy
+  of it allocates, 176 bytes on 64-bit) and scalar at every alias use, each
+  interpolated value and each copy an `extends` or a merge of several files
+  makes is charged before it is allocated. An env-file is charged for its bytes
+  when it is read, and again for its values when they are parsed. The project
+  as `Marshal` writes it (long syntax) is held to the same 65536 nodes and
+  budget, so what `Load` accepts can be written and read back.
 - **Fuzzed** in CI: the YAML, JSON and HCL2 readers, the interpolator, the
   env-file parser, and `Load` with its round trip through the three
   formats. `govulncheck` runs on every change.

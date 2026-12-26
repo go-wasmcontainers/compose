@@ -1,11 +1,15 @@
 package tree
 
-// NodeCost is the bytes charged for a node besides its text: a node is a
-// struct, and a document of a million empty nodes is not free.
+import "unsafe"
+
+// NodeCost is the bytes charged for a node besides its text: what a copy of
+// the node allocates. That is the struct, plus 64 for the slot holding it in
+// its parent: a mapping entry (56 bytes on 64-bit, in the 64-byte size class
+// when it is alone), more than the 8 of a sequence slot. 176 on 64-bit.
 //
-// 32: a file at the default MaxNodes (262144) with small scalars is 8 MiB of
-// nodes, so it still loads inside the 16 MiB default.
-const NodeCost = 32
+// Sized with DefaultLimits: a file at MaxNodes (65536) with small scalars is
+// 11 MiB of nodes, so it still loads inside the 16 MiB MaxExpanded.
+const NodeCost = int(unsafe.Sizeof(Node{})) + 64
 
 // Meter is one budget shared by everything a load produces: every file read
 // (includes and extends files too), each scalar and key at every alias use,

@@ -98,6 +98,26 @@ func TestChargeMergeBillsWhatIsCopied(t *testing.T) {
 	}
 }
 
+// The copy of the extending service is refused by its own charge: chargeMerge,
+// which follows, bills the base only, and a small one still fits.
+func TestExtendsRefusesAServiceTooBigToCopy(t *testing.T) {
+	doc, err := tree.ParseYAML("a.yaml", []byte("services:\n  base: {image: hello}\n"+
+		"  web: {extends: {service: base}, labels: ["+strings.Repeat("x,", 99)+"x]}\n"),
+		tree.Limits{}.WithDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	services := doc.Get("services")
+	max := tree.Size(services.Get("web")) - 1
+	if base := tree.Size(services.Get("base")); base >= max {
+		t.Fatalf("the base (%d) does not fit the budget (%d)", base, max)
+	}
+	l := &loader{lim: tree.Limits{Meter: tree.NewMeter(max)}}
+	if err := l.resolveExtends(doc, "."); err == nil {
+		t.Errorf("a budget of %d was not refused", max)
+	}
+}
+
 // The base of an extends is copied apart only when it holds a tag, and then it
 // must be: it keeps its own `!override` for the merge of the files.
 func TestExtendsKeepsTheTagsOfItsBase(t *testing.T) {

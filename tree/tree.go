@@ -327,7 +327,7 @@ type budget struct {
 func (b *budget) node(p Pos, depth int) error {
 	b.nodes++
 	if b.nodes > b.lim.MaxNodes {
-		return Errorf(p, "document expands to more than %d nodes (YAML aliases are counted at every use)", b.lim.MaxNodes)
+		return Errorf(p, "document expands to more than %d nodes (Limits.MaxNodes; YAML aliases are counted at every use)", b.lim.MaxNodes)
 	}
 	if depth > b.lim.MaxDepth {
 		return Errorf(p, "nesting deeper than %d levels", b.lim.MaxDepth)
@@ -344,7 +344,7 @@ func (b *budget) str(p Pos, s string) error {
 	}
 	b.bytes += len(s)
 	if b.bytes > b.lim.MaxExpanded {
-		return Errorf(p, "document expands to more than %d bytes of scalars (YAML aliases are counted at every use)", b.lim.MaxExpanded)
+		return Errorf(p, "document expands to more than %d bytes of scalars (Limits.MaxExpanded; YAML aliases are counted at every use)", b.lim.MaxExpanded)
 	}
 	return nil
 }

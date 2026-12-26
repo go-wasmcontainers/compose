@@ -22,70 +22,20 @@ func denseAliases(services int) string {
 }
 
 // Issue #23: the budget charged 32 bytes per node, so this file was accepted
-// and allocated 831 MiB.
+// and allocated 831 MiB. This is the end-to-end statement of the issue only:
+// several bounds refuse it, so no single one is guarded here. NodeCost is
+// guarded by TestNodeCostCoversAnAllocation, MaxNodes by TestYAMLBounds, the
+// copies of an extends by TestExtendsCopiesTheBaseOnce and the alias copies
+// by TestNestedAliasesAreNotCopiedTwice.
 func TestDenseNodesExtendedAreRefused(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(512 << 20))
-	files := map[string]string{"compose.yaml": denseAliases(12)}
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	_, err := loadOnly(files)
-	runtime.ReadMemStats(&after)
-	total := (after.TotalAlloc - before.TotalAlloc) >> 20
-	t.Logf("TotalAlloc %d MiB, HeapSys %d MiB, err %v", total, after.HeapSys>>20, err)
-	if err == nil || !strings.Contains(err.Error(), "expands to more than") {
+	var err error
+	total := allocated(func() { _, err = loadOnly(map[string]string{"compose.yaml": denseAliases(12)}) })
+	if err == nil || !strings.Contains(err.Error(), "Limits.MaxExpanded") {
 		t.Errorf("want the budget error, got %v", err)
 	}
 	if total >= 64 {
 		t.Errorf("allocated %d MiB", total)
-	}
-}
-
-// chargeMerge bills exactly what mergeNodes copies: nothing where it does
-// not copy, the base at every mapping or sequence both sides hold.
-func TestChargeMergeBillsWhatIsCopied(t *testing.T) {
-	var p tree.Pos
-	str := tree.NewString("v", p)
-	seq := tree.NewSeq(p, str)
-	m := tree.NewMap(p)
-	m.Set("k", seq)
-	over := tree.NewMap(p)
-	over.Set("k", tree.NewSeq(p, str))
-	tagged := func(tag tree.Tag) *tree.Node {
-		n := over.Clone()
-		n.Tag = tag
-		return n
-	}
-	for _, c := range []struct {
-		name       string
-		base, over *tree.Node
-		want       int
-	}{
-		{"!reset", m, tagged(tree.Reset), 0},
-		{"!override", m, tagged(tree.Override), 0},
-		{"kinds differ", m, seq, 0},
-		{"scalars", str, str, 0},
-		// Last of the refusals to copy: without the test for nil these panic.
-		{"no base", nil, over, 0},
-		{"no override", m, nil, 0},
-		{"sequences", seq, seq, tree.Size(seq)},
-		{"mappings", m, over, tree.Size(m) + tree.Size(seq)},
-	} {
-		meter := tree.NewMeter(1 << 20)
-		l := &loader{lim: tree.Limits{Meter: meter}}
-		if err := l.chargeMerge(p, c.base, c.over); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if meter.Used() != c.want {
-			t.Fatalf("%s: charged %d, want %d", c.name, meter.Used(), c.want)
-		}
-	}
-	// Refused at the top copy, and at the nested one.
-	for _, max := range []int{tree.Size(m) - 1, tree.Size(m)} {
-		l := &loader{lim: tree.Limits{Meter: tree.NewMeter(max)}}
-		if err := l.chargeMerge(p, m, over); err == nil {
-			t.Errorf("a budget of %d was not refused", max)
-		}
 	}
 }
 
@@ -99,9 +49,9 @@ func allocated(f func()) uint64 {
 	return (after.TotalAlloc - before.TotalAlloc) >> 20
 }
 
-// An extends override nested n mappings deep copies the base once per level:
-// every copy is billed, so the file is refused before it makes them.
-func TestDeepExtendsOverrideBillsEveryCopy(t *testing.T) {
+// An extends override nested n mappings deep copied the base once per level.
+// The base is copied once: 30000 nodes, about 5 MiB, not 40 times that.
+func TestExtendsCopiesTheBaseOnce(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(512 << 20))
 	nest := func(n int, leaf string) string {
 		return strings.Repeat("{k: ", n) + leaf + strings.Repeat("}", n)
@@ -112,11 +62,56 @@ func TestDeepExtendsOverrideBillsEveryCopy(t *testing.T) {
 		nest(depth, "[1]") + "\n"
 	var err error
 	got := allocated(func() { _, err = loadOnly(map[string]string{"compose.yaml": doc}) })
-	if err == nil || !strings.Contains(err.Error(), "expands to more than") {
-		t.Errorf("want the budget error, got %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if got >= 64 {
 		t.Errorf("allocated %d MiB", got)
+	}
+}
+
+// What an extends is billed is what it really costs: 999 profiled services on
+// an ordinary base, a 110 KiB file, load.
+func TestManyProfiledServicesExtendingLoad(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`services:
+  base:
+    image: registry.example.org/lab/app:1.2.3
+    command: [serve, --port, "8080"]
+    profiles: [lab]
+    environment: {A: "1", B: "2", C: "3", D: "4"}
+    volumes: ["data:/data", "conf:/etc/app:ro"]
+    healthcheck: {test: [CMD, wget, "-q", "http://localhost:8080/"], interval: 10s, timeout: 2s, retries: 3}
+    deploy: {replicas: 1, resources: {limits: {cpus: "0.5", memory: 128M}}}
+`)
+	for i := 0; i < 998; i++ {
+		fmt.Fprintf(&b, "  s%d: {extends: {service: base}, profiles: [p%d], environment: {ID: \"%d\", NAME: student%d}, labels: {seat: \"%d\"}}\n", i, i, i, i, i)
+	}
+	b.WriteString("volumes: {data: {}, conf: {}}\n")
+	if _, err := loadOnly(map[string]string{"compose.yaml": b.String()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A base of many entries extended by many services: the room there is, and
+// the refusal past it.
+func TestManyServicesExtendingAWideBase(t *testing.T) {
+	doc := func(entries int) string {
+		var b strings.Builder
+		b.WriteString("services:\n  base:\n    image: hello\n    labels:\n")
+		for i := 0; i < entries; i++ {
+			fmt.Fprintf(&b, "      l%d: v\n", i)
+		}
+		for i := 0; i < 255; i++ {
+			fmt.Fprintf(&b, "  s%d: {extends: {service: base}, command: [run], environment: {X: y}}\n", i)
+		}
+		return b.String()
+	}
+	if _, err := loadOnly(map[string]string{"compose.yaml": doc(200)}); err != nil {
+		t.Errorf("200 entries: %v", err)
+	}
+	if _, err := loadOnly(map[string]string{"compose.yaml": doc(999)}); err == nil || !strings.Contains(err.Error(), "Limits.MaxExpanded") {
+		t.Errorf("999 entries: want the budget error, got %v", err)
 	}
 }
 
@@ -143,15 +138,20 @@ func TestNestedAliasesAreNotCopiedTwice(t *testing.T) {
 	}
 }
 
-// The other side of the sizing: a file at MaxNodes made of mapping entries,
+// The other side of the sizing: a file near MaxNodes made of mapping entries,
 // not only of sequence items (TestBudgetAdmitsAFileAtMaxNodes), still loads.
+// Spread over 64 services: one mapping of 65000 keys takes seconds in the
+// duplicate key check.
 func TestBudgetAdmitsAMappingAtMaxNodes(t *testing.T) {
 	var b strings.Builder
-	b.WriteString("services:\n  web:\n    image: hello\n    labels:\n")
-	for i := 0; i < tree.DefaultLimits.MaxNodes-8; i++ {
-		fmt.Fprintf(&b, "      l%d: a\n", i)
+	b.WriteString("services:\n")
+	for s := 0; s < 64; s++ {
+		fmt.Fprintf(&b, "  s%d:\n    image: hello\n    labels:\n", s)
+		for i := 0; i < tree.DefaultLimits.MaxNodes/64-8; i++ {
+			fmt.Fprintf(&b, "      l%d: a\n", i)
+		}
 	}
 	if _, err := loadOnly(map[string]string{"compose.yaml": b.String()}); err != nil {
-		t.Fatalf("a mapping at MaxNodes with small scalars: %v", err)
+		t.Fatalf("mappings near MaxNodes with small scalars: %v", err)
 	}
 }

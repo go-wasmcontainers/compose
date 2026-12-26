@@ -336,9 +336,12 @@ playground loads one from a page.
   no host filesystem to share (in a browser there is none).
 - **One expansion budget per load** (16 MiB by default, `Limits.MaxExpanded`):
   every file read (includes and `extends` files too), each node (what a copy
-  of it allocates, 176 bytes on 64-bit) and scalar at every alias use, each interpolated value and each copy an `extends` makes is
-  charged before it is allocated. An env-file is charged for its bytes when it
-  is read, and again for its values when they are parsed.
+  of it allocates, 176 bytes on 64-bit) and scalar at every alias use, each
+  interpolated value and each copy an `extends` or a merge of several files
+  makes is charged before it is allocated. An env-file is charged for its bytes
+  when it is read, and again for its values when they are parsed. The project
+  as `Marshal` writes it (long syntax) is held to the same 65536 nodes and
+  budget, so what `Load` accepts can be written and read back.
 - **Fuzzed** in CI: the YAML, JSON and HCL2 readers, the interpolator, the
   env-file parser, and `Load` with its round trip through the three
   formats. `govulncheck` runs on every change.

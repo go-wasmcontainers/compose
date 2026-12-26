@@ -40,7 +40,7 @@ func (m *Meter) Charge(p Pos, n int) error {
 		return nil
 	}
 	if n > m.Max-m.used { // no overflow: used <= Max here
-		return Errorf(p, "the project expands to more than %d bytes (aliases, variables, extends and includes are counted at every use)", m.Max)
+		return Errorf(p, "the project expands to more than %d bytes (Limits.MaxExpanded; aliases, variables, extends and includes are counted at every use)", m.Max)
 	}
 	m.used += n
 	return nil

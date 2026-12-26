@@ -446,6 +446,11 @@ func pathIs(p []string, pattern ...string) bool {
 // and of volumes, ports, secrets and configs (unique keys). `!reset`
 // removes a value, `!override` replaces it whole. A nil result removes
 // the key.
+//
+// base is consumed: it is changed in place and returned, and what it takes
+// from over is not copied. A caller passes a tree it owns, one copy billed
+// to the budget. Copying here again, at every level both sides hold,
+// allocated far more than that one copy.
 func mergeNodes(base, over *tree.Node, p []string) *tree.Node {
 	switch {
 	case over == nil:
@@ -458,7 +463,7 @@ func mergeNodes(base, over *tree.Node, p []string) *tree.Node {
 		return clean(over)
 	}
 	if base.Kind == tree.Map && over.Kind == tree.Map {
-		out := base.Clone()
+		out := base
 		for _, e := range over.Entries {
 			m := mergeNodes(out.Get(e.Key), e.Value, append(p, e.Key))
 			if m == nil {
@@ -507,7 +512,7 @@ func mergeNodes(base, over *tree.Node, p []string) *tree.Node {
 		case pathIs(p, "services", "*", "profiles"):
 			return mergeUnique(base, over, scalarKey)
 		}
-		out := base.Clone()
+		out := base
 		for _, it := range over.Items {
 			if c := clean(it); c != nil {
 				out.Items = append(out.Items, c)
@@ -526,9 +531,10 @@ func scalarKey(n *tree.Node) string {
 }
 
 // mergeUnique appends over's items to base's, an item sharing a key
-// with one of base's replacing it in place.
+// with one of base's replacing it in place. Like mergeNodes, it consumes
+// base.
 func mergeUnique(base, over *tree.Node, key func(*tree.Node) string) *tree.Node {
-	out := base.Clone()
+	out := base
 	idx := map[string]int{}
 	for i, it := range out.Items {
 		idx[key(it)] = i
@@ -581,27 +587,6 @@ func clean(n *tree.Node) *tree.Node {
 var extendsDedup = map[string]bool{
 	"cap_add": true, "cap_drop": true, "configs": true, "device_cgroup_rules": true,
 	"expose": true, "external_links": true, "ports": true, "secrets": true, "security_opt": true,
-}
-
-// chargeMerge bills, before they are made, the copies of mergeNodes(base,
-// over): it clones base again at every mapping and sequence both sides
-// hold, so an override nested n deep copies the innermost base n times.
-func (l *loader) chargeMerge(pos tree.Pos, base, over *tree.Node) error {
-	if base == nil || over == nil || over.Tag == tree.Reset || over.Tag == tree.Override ||
-		base.Kind != over.Kind || (base.Kind != tree.Map && base.Kind != tree.Seq) {
-		return nil
-	}
-	if err := l.charge(pos, tree.Size(base)); err != nil {
-		return err
-	}
-	if base.Kind == tree.Map {
-		for _, e := range over.Entries {
-			if err := l.chargeMerge(pos, base.Get(e.Key), e.Value); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // resolveExtends merges each service onto the one it extends.
@@ -666,9 +651,6 @@ func (l *loader) resolveExtends(doc *tree.Node, dir string) error {
 		// copying, so a service extended many times is refused at the copy
 		// that passes the budget, not after the last one.
 		if err := l.charge(ext.Pos, tree.Size(base)+tree.Size(svc)); err != nil {
-			return nil, err
-		}
-		if err := l.chargeMerge(ext.Pos, base, svc); err != nil {
 			return nil, err
 		}
 		own := svc.Clone()

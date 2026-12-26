@@ -188,8 +188,25 @@ func Load(opt Options) (*Project, error) {
 	if err := l.validate(p); err != nil {
 		return nil, err
 	}
+	if err := l.writable(p); err != nil {
+		return nil, err
+	}
 	p.Warnings = l.warnings
 	return p, nil
+}
+
+// writable refuses a project whose written form (Marshal, long syntax) is
+// past what one document may hold: short syntax, defaults and merges make it
+// larger than the files read, and what Load accepts must be written and read
+// back.
+func (l *loader) writable(p *Project) error {
+	t := p.Tree()
+	nodes, bytes := 0, tree.Size(t)
+	tree.Walk(t, func(*tree.Node) bool { nodes++; return true })
+	if nodes > l.lim.MaxNodes || bytes > l.lim.MaxExpanded {
+		return fmt.Errorf("the project written out is %d nodes and %d bytes, more than the %d nodes (Limits.MaxNodes) and %d bytes (Limits.MaxExpanded) a document may hold", nodes, bytes, l.lim.MaxNodes, l.lim.MaxExpanded)
+	}
+	return nil
 }
 
 // discover returns the files to merge, as paths in FS.
@@ -436,7 +453,12 @@ func (l *loader) loadProject(files []string, dir, name string, depth int, includ
 			merged = clean(p.doc)
 			continue
 		}
-		merged = mergeNodes(merged, p.doc, nil)
+		// Each further file costs one copy of what is merged so far, billed
+		// before it is made: what bounds many files merged onto a large one.
+		if err := l.charge(p.doc.Pos, tree.Size(merged)); err != nil {
+			return nil, "", err
+		}
+		merged = mergeNodes(merged.Clone(), p.doc, nil)
 	}
 	merged = clean(merged)
 	if merged == nil {

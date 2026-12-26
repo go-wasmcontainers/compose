@@ -61,12 +61,13 @@ func TestChargeMergeBillsWhatIsCopied(t *testing.T) {
 		base, over *tree.Node
 		want       int
 	}{
-		{"no base", nil, over, 0},
-		{"no override", m, nil, 0},
 		{"!reset", m, tagged(tree.Reset), 0},
 		{"!override", m, tagged(tree.Override), 0},
 		{"kinds differ", m, seq, 0},
 		{"scalars", str, str, 0},
+		// Last of the refusals to copy: without the test for nil these panic.
+		{"no base", nil, over, 0},
+		{"no override", m, nil, 0},
 		{"sequences", seq, seq, tree.Size(seq)},
 		{"mappings", m, over, tree.Size(m) + tree.Size(seq)},
 	} {
@@ -76,7 +77,7 @@ func TestChargeMergeBillsWhatIsCopied(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if meter.Used() != c.want {
-			t.Errorf("%s: charged %d, want %d", c.name, meter.Used(), c.want)
+			t.Fatalf("%s: charged %d, want %d", c.name, meter.Used(), c.want)
 		}
 	}
 	// Refused at the top copy, and at the nested one.

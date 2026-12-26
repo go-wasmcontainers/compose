@@ -39,7 +39,7 @@ func itoa(i int) string { return fmt.Sprintf("%02d", i) }
 
 func TestYAMLBounds(t *testing.T) {
 	_, err := ParseYAML("bomb.yaml", []byte(billion(9, 9)), Limits{})
-	mustErr(t, err, "more than 262144 nodes")
+	mustErr(t, err, "more than 65536 nodes")
 	// The same shape, small, is fine: aliases are expanded.
 	n, err := ParseYAML("ok.yaml", []byte(billion(2, 3)), Limits{})
 	if err != nil {

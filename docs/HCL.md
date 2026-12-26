@@ -266,7 +266,7 @@ Every error names a file, a line and a column, in all three formats:
 
 A Compose file is untrusted input (a lab hands it to a student; the
 browser playground loads it from a page). Each reader is bounded: file size
-(4 MiB), nesting depth (64), nodes after YAML alias expansion (262144, the
+(4 MiB), nesting depth (64), nodes after YAML alias expansion (65536, the
 "billion laughs" bound: aliases are counted at every use), scalar length (1
 MiB, also after interpolation), and the bytes all interpolations of one file
 produce together (64 MiB). For HCL2, the token stream is checked before the

@@ -583,6 +583,27 @@ var extendsDedup = map[string]bool{
 	"expose": true, "external_links": true, "ports": true, "secrets": true, "security_opt": true,
 }
 
+// chargeMerge bills, before they are made, the copies of mergeNodes(base,
+// over): it clones base again at every mapping and sequence both sides
+// hold, so an override nested n deep copies the innermost base n times.
+func (l *loader) chargeMerge(pos tree.Pos, base, over *tree.Node) error {
+	if base == nil || over == nil || over.Tag == tree.Reset || over.Tag == tree.Override ||
+		base.Kind != over.Kind || (base.Kind != tree.Map && base.Kind != tree.Seq) {
+		return nil
+	}
+	if err := l.charge(pos, tree.Size(base)); err != nil {
+		return err
+	}
+	if base.Kind == tree.Map {
+		for _, e := range over.Entries {
+			if err := l.chargeMerge(pos, base.Get(e.Key), e.Value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // resolveExtends merges each service onto the one it extends.
 func (l *loader) resolveExtends(doc *tree.Node, dir string) error {
 	services := doc.Get("services")
@@ -645,6 +666,9 @@ func (l *loader) resolveExtends(doc *tree.Node, dir string) error {
 		// copying, so a service extended many times is refused at the copy
 		// that passes the budget, not after the last one.
 		if err := l.charge(ext.Pos, tree.Size(base)+tree.Size(svc)); err != nil {
+			return nil, err
+		}
+		if err := l.chargeMerge(ext.Pos, base, svc); err != nil {
 			return nil, err
 		}
 		own := svc.Clone()

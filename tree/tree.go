@@ -272,14 +272,15 @@ type Limits struct {
 	// MaxDepth is the deepest nesting of mappings and sequences (64).
 	MaxDepth int
 	// MaxNodes is the most nodes a file may expand to, aliases counted
-	// at every use (262144): what stops a YAML "billion laughs".
+	// at every use (65536): what stops a YAML "billion laughs".
 	MaxNodes int
 	// MaxString is the longest scalar, also after interpolation (1 MiB).
 	MaxString int
 	// MaxExpanded is the most scalar bytes (keys included) a file may expand
-	// to, aliases counted at every use (16 MiB). MaxNodes counts nodes, not
-	// their size: one 512 KiB scalar aliased 1000 times is a 522 KiB file,
-	// 1000 nodes, and half a GiB.
+	// to, aliases counted at every use, and the most bytes a load may produce,
+	// NodeCost per node included (16 MiB). MaxNodes counts nodes, not their
+	// size: one 512 KiB scalar aliased 1000 times is a 522 KiB file, 1000
+	// nodes, and half a GiB.
 	MaxExpanded int
 	// Meter, when set, is the one budget of a whole load: every scalar read
 	// is charged to it as well as to the file's own, so the files of a
@@ -293,7 +294,7 @@ type Limits struct {
 }
 
 // DefaultLimits are the bounds used when a field is zero.
-var DefaultLimits = Limits{MaxBytes: 4 << 20, MaxDepth: 64, MaxNodes: 1 << 18, MaxString: 1 << 20, MaxExpanded: 16 << 20}
+var DefaultLimits = Limits{MaxBytes: 4 << 20, MaxDepth: 64, MaxNodes: 1 << 16, MaxString: 1 << 20, MaxExpanded: 16 << 20}
 
 // WithDefaults fills the zero fields.
 func (l Limits) WithDefaults() Limits {

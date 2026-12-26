@@ -36,7 +36,7 @@ func TestBudgetBillsEachScalarOnce(t *testing.T) {
 }
 
 // A file at the default node limit with small scalars loaded before the
-// budget and still does: 262144 nodes of small text is well inside it.
+// budget and still does: 65536 nodes of small text is well inside it.
 func TestBudgetAdmitsAFileAtMaxNodes(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("services:\n  web:\n    image: hello\n    command:\n")

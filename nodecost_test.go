@@ -41,6 +41,53 @@ func TestDenseNodesExtendedAreRefused(t *testing.T) {
 	}
 }
 
+// chargeMerge bills exactly what mergeNodes copies: nothing where it does
+// not copy, the base at every mapping or sequence both sides hold.
+func TestChargeMergeBillsWhatIsCopied(t *testing.T) {
+	var p tree.Pos
+	str := tree.NewString("v", p)
+	seq := tree.NewSeq(p, str)
+	m := tree.NewMap(p)
+	m.Set("k", seq)
+	over := tree.NewMap(p)
+	over.Set("k", tree.NewSeq(p, str))
+	tagged := func(tag tree.Tag) *tree.Node {
+		n := over.Clone()
+		n.Tag = tag
+		return n
+	}
+	for _, c := range []struct {
+		name       string
+		base, over *tree.Node
+		want       int
+	}{
+		{"no base", nil, over, 0},
+		{"no override", m, nil, 0},
+		{"!reset", m, tagged(tree.Reset), 0},
+		{"!override", m, tagged(tree.Override), 0},
+		{"kinds differ", m, seq, 0},
+		{"scalars", str, str, 0},
+		{"sequences", seq, seq, tree.Size(seq)},
+		{"mappings", m, over, tree.Size(m) + tree.Size(seq)},
+	} {
+		meter := tree.NewMeter(1 << 20)
+		l := &loader{lim: tree.Limits{Meter: meter}}
+		if err := l.chargeMerge(p, c.base, c.over); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if meter.Used() != c.want {
+			t.Errorf("%s: charged %d, want %d", c.name, meter.Used(), c.want)
+		}
+	}
+	// Refused at the top copy, and at the nested one.
+	for _, max := range []int{tree.Size(m) - 1, tree.Size(m)} {
+		l := &loader{lim: tree.Limits{Meter: tree.NewMeter(max)}}
+		if err := l.chargeMerge(p, m, over); err == nil {
+			t.Errorf("a budget of %d was not refused", max)
+		}
+	}
+}
+
 // allocated is the MiB f allocates.
 func allocated(f func()) uint64 {
 	var before, after runtime.MemStats

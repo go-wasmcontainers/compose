@@ -446,11 +446,6 @@ func pathIs(p []string, pattern ...string) bool {
 // and of volumes, ports, secrets and configs (unique keys). `!reset`
 // removes a value, `!override` replaces it whole. A nil result removes
 // the key.
-//
-// base is consumed: it is changed in place and returned, and what it takes
-// from over is not copied. A caller passes a tree it owns, one copy billed
-// to the budget. Copying here again, at every level both sides hold,
-// allocated far more than that one copy.
 func mergeNodes(base, over *tree.Node, p []string) *tree.Node {
 	switch {
 	case over == nil:
@@ -463,7 +458,7 @@ func mergeNodes(base, over *tree.Node, p []string) *tree.Node {
 		return clean(over)
 	}
 	if base.Kind == tree.Map && over.Kind == tree.Map {
-		out := base
+		out := base.Clone()
 		for _, e := range over.Entries {
 			m := mergeNodes(out.Get(e.Key), e.Value, append(p, e.Key))
 			if m == nil {
@@ -512,7 +507,7 @@ func mergeNodes(base, over *tree.Node, p []string) *tree.Node {
 		case pathIs(p, "services", "*", "profiles"):
 			return mergeUnique(base, over, scalarKey)
 		}
-		out := base
+		out := base.Clone()
 		for _, it := range over.Items {
 			if c := clean(it); c != nil {
 				out.Items = append(out.Items, c)
@@ -531,10 +526,9 @@ func scalarKey(n *tree.Node) string {
 }
 
 // mergeUnique appends over's items to base's, an item sharing a key
-// with one of base's replacing it in place. Like mergeNodes, it consumes
-// base.
+// with one of base's replacing it in place.
 func mergeUnique(base, over *tree.Node, key func(*tree.Node) string) *tree.Node {
-	out := base
+	out := base.Clone()
 	idx := map[string]int{}
 	for i, it := range out.Items {
 		idx[key(it)] = i
@@ -580,6 +574,40 @@ func clean(n *tree.Node) *tree.Node {
 		n.Items = kept
 	}
 	return n
+}
+
+// tagged reports whether a subtree holds a `!reset` or `!override` tag, what
+// clean removes.
+func tagged(n *tree.Node) bool {
+	found := false
+	tree.Walk(n, func(c *tree.Node) bool {
+		found = found || c.Tag != tree.NoTag
+		return !found
+	})
+	return found
+}
+
+// chargeMerge bills, before they are made, the copies of mergeNodes(base,
+// over): it clones base again at every mapping and sequence both sides
+// hold, so an override nested n deep copies the innermost base n times. It is
+// an upper bound: a sequence that over replaces (command, entrypoint,
+// healthcheck.test) is billed although it is not copied.
+func (l *loader) chargeMerge(pos tree.Pos, base, over *tree.Node) error {
+	if base == nil || over == nil || over.Tag == tree.Reset || over.Tag == tree.Override ||
+		base.Kind != over.Kind || (base.Kind != tree.Map && base.Kind != tree.Seq) {
+		return nil
+	}
+	if err := l.charge(pos, tree.Size(base)); err != nil {
+		return err
+	}
+	if base.Kind == tree.Map {
+		for _, e := range over.Entries {
+			if err := l.chargeMerge(pos, base.Get(e.Key), e.Value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // extendsDedup are the sequences whose duplicates an extends merge drops
@@ -647,15 +675,24 @@ func (l *loader) resolveExtends(doc *tree.Node, dir string) error {
 		if err != nil {
 			return nil, tree.Errorf(ext.Pos, "%v", err)
 		}
-		// The merge copies the base and the service: bill both before
-		// copying, so a service extended many times is refused at the copy
-		// that passes the budget, not after the last one.
-		if err := l.charge(ext.Pos, tree.Size(base)+tree.Size(svc)); err != nil {
+		// The merge copies the service, and the base (chargeMerge): bill
+		// before copying, so a service extended many times is refused at the
+		// copy that passes the budget, not after the last one. clean changes
+		// what it is given and base is shared, so a base holding a tag is
+		// copied once more.
+		src, size := base, tree.Size(svc)
+		if tagged(base) {
+			src, size = clean(base.Clone()), size+tree.Size(base)
+		}
+		if err := l.charge(ext.Pos, size); err != nil {
+			return nil, err
+		}
+		if err := l.chargeMerge(ext.Pos, src, svc); err != nil {
 			return nil, err
 		}
 		own := svc.Clone()
 		own.Delete("extends")
-		merged := mergeNodes(clean(base.Clone()), own, []string{"services", name})
+		merged := mergeNodes(src, own, []string{"services", name})
 		for i, e := range merged.Entries {
 			if extendsDedup[e.Key] && e.Value.Kind == tree.Seq {
 				merged.Entries[i].Value = mergeUnique(tree.NewSeq(e.Value.Pos), e.Value, scalarKey)

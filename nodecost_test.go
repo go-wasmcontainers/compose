@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/go-wasmcontainers/compose/tree"
 )
@@ -25,7 +26,7 @@ func denseAliases(services int) string {
 // and allocated 831 MiB. This is the end-to-end statement of the issue only:
 // several bounds refuse it, so no single one is guarded here. NodeCost is
 // guarded by TestNodeCostCoversAnAllocation, MaxNodes by TestYAMLBounds, the
-// copies of an extends by TestExtendsCopiesTheBaseOnce and the alias copies
+// copies of an extends by TestDeepExtendsOverrideBillsEveryCopy and the alias copies
 // by TestNestedAliasesAreNotCopiedTwice.
 func TestDenseNodesExtendedAreRefused(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(512 << 20))
@@ -49,9 +50,89 @@ func allocated(f func()) uint64 {
 	return (after.TotalAlloc - before.TotalAlloc) >> 20
 }
 
-// An extends override nested n mappings deep copied the base once per level.
-// The base is copied once: 30000 nodes, about 5 MiB, not 40 times that.
-func TestExtendsCopiesTheBaseOnce(t *testing.T) {
+// chargeMerge bills what mergeNodes copies: nothing where it does not copy,
+// the base at every mapping or sequence both sides hold.
+func TestChargeMergeBillsWhatIsCopied(t *testing.T) {
+	var p tree.Pos
+	str := tree.NewString("v", p)
+	seq := tree.NewSeq(p, str)
+	m := tree.NewMap(p)
+	m.Set("k", seq)
+	over := tree.NewMap(p)
+	over.Set("k", tree.NewSeq(p, str))
+	withTag := func(tag tree.Tag) *tree.Node {
+		n := over.Clone()
+		n.Tag = tag
+		return n
+	}
+	for _, c := range []struct {
+		name       string
+		base, over *tree.Node
+		want       int
+	}{
+		{"!reset", m, withTag(tree.Reset), 0},
+		{"!override", m, withTag(tree.Override), 0},
+		{"kinds differ", m, seq, 0},
+		{"scalars", str, str, 0},
+		// Last of the refusals to copy: without the test for nil these panic.
+		{"no base", nil, over, 0},
+		{"no override", m, nil, 0},
+		{"sequences", seq, seq, tree.Size(seq)},
+		{"mappings", m, over, tree.Size(m) + tree.Size(seq)},
+	} {
+		meter := tree.NewMeter(1 << 20)
+		l := &loader{lim: tree.Limits{Meter: meter}}
+		if err := l.chargeMerge(p, c.base, c.over); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if meter.Used() != c.want {
+			t.Fatalf("%s: charged %d, want %d", c.name, meter.Used(), c.want)
+		}
+	}
+	// Refused at the top copy, and at the nested one.
+	for _, max := range []int{tree.Size(m) - 1, tree.Size(m)} {
+		l := &loader{lim: tree.Limits{Meter: tree.NewMeter(max)}}
+		if err := l.chargeMerge(p, m, over); err == nil {
+			t.Errorf("a budget of %d was not refused", max)
+		}
+	}
+}
+
+// The base of an extends is copied apart only when it holds a tag, and then it
+// must be: it keeps its own `!override` for the merge of the files.
+func TestExtendsKeepsTheTagsOfItsBase(t *testing.T) {
+	p, err := loadOnly(map[string]string{
+		"compose.yaml":          "services:\n  base:\n    image: hello\n    environment: {A: \"1\"}\n",
+		"compose.override.yaml": "services:\n  base:\n    image: hello\n    environment: !override {B: \"2\"}\n  web:\n    extends: {service: base}\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env := p.Services["base"].Environment; len(env) != 1 || env["B"] != "2" {
+		t.Errorf("base environment %v, want B only", env)
+	}
+}
+
+// A budget refusal names the field of Options.Limits that sets the bound.
+func TestBudgetRefusalsNameTheLimit(t *testing.T) {
+	for _, c := range []struct {
+		lim  tree.Limits
+		want string
+	}{
+		{tree.Limits{MaxNodes: 3}, "[Limits.MaxNodes]"},
+		{tree.Limits{MaxExpanded: 300}, "[Limits.MaxExpanded]"},
+	} {
+		fsys := fstest.MapFS{"compose.yaml": &fstest.MapFile{Data: []byte("services:\n  web:\n    image: hello\n")}}
+		_, err := Load(Options{FS: fsys, DefaultName: "demo", Limits: c.lim})
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("want %s, got %v", c.want, err)
+		}
+	}
+}
+
+// An extends override nested n mappings deep copies the base once per level:
+// every copy is billed, so the file is refused before it makes them.
+func TestDeepExtendsOverrideBillsEveryCopy(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(512 << 20))
 	nest := func(n int, leaf string) string {
 		return strings.Repeat("{k: ", n) + leaf + strings.Repeat("}", n)
@@ -62,8 +143,8 @@ func TestExtendsCopiesTheBaseOnce(t *testing.T) {
 		nest(depth, "[1]") + "\n"
 	var err error
 	got := allocated(func() { _, err = loadOnly(map[string]string{"compose.yaml": doc}) })
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "Limits.MaxExpanded") {
+		t.Errorf("want the budget error, got %v", err)
 	}
 	if got >= 64 {
 		t.Errorf("allocated %d MiB", got)

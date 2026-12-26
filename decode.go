@@ -316,7 +316,7 @@ func (l *loader) service(name string, n *tree.Node) (*Service, error) {
 			for _, e := range a.Entries {
 				if e.Value == nil || e.Value.Kind == tree.Null {
 					if v, ok := l.env[e.Key]; ok && l.charge(e.KeyPos, len(e.Key)+len(v)) != nil {
-						return nil, tree.Errorf(e.KeyPos, "the project expands to more than %d bytes (Limits.MaxExpanded)", l.lim.MaxExpanded)
+						return nil, tree.Errorf(e.KeyPos, "the project expands to more than %d bytes", l.lim.MaxExpanded)
 					} else if ok {
 						s.Build.Args[e.Key] = &v
 					} else {
@@ -745,7 +745,7 @@ func (l *loader) serviceEnv(n *tree.Node, where string) (map[string]string, erro
 		for _, en := range e.Entries {
 			if en.Value == nil || en.Value.Kind == tree.Null {
 				if v, ok := l.env[en.Key]; ok && l.charge(en.KeyPos, len(en.Key)+len(v)) != nil {
-					return nil, tree.Errorf(en.KeyPos, "the project expands to more than %d bytes (Limits.MaxExpanded)", l.lim.MaxExpanded)
+					return nil, tree.Errorf(en.KeyPos, "the project expands to more than %d bytes", l.lim.MaxExpanded)
 				} else if ok {
 					env[en.Key] = v
 				} else {

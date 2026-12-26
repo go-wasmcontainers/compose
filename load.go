@@ -138,8 +138,27 @@ func (l *loader) warn(format string, a ...any) {
 	l.warnings = append(l.warnings, w)
 }
 
+// named adds to a budget refusal the field of Options.Limits that sets the
+// bound it passed.
+func named(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	i := strings.Index(msg, "expands to more than ")
+	if i < 0 {
+		return err
+	}
+	field := "MaxExpanded"
+	if strings.Contains(msg[i:], " nodes (") {
+		field = "MaxNodes"
+	}
+	return fmt.Errorf("%w [Limits.%s]", err, field)
+}
+
 // Load reads, merges and validates a project.
-func Load(opt Options) (*Project, error) {
+func Load(opt Options) (_ *Project, refusal error) {
+	defer func() { refusal = named(refusal) }()
 	if opt.FS == nil {
 		return nil, errors.New("compose: Options.FS is required")
 	}
@@ -453,12 +472,12 @@ func (l *loader) loadProject(files []string, dir, name string, depth int, includ
 			merged = clean(p.doc)
 			continue
 		}
-		// Each further file costs one copy of what is merged so far, billed
-		// before it is made: what bounds many files merged onto a large one.
-		if err := l.charge(p.doc.Pos, tree.Size(merged)); err != nil {
+		// Each further file copies what is merged so far, billed before it is
+		// made: what bounds many files merged onto a large one.
+		if err := l.chargeMerge(p.doc.Pos, merged, p.doc); err != nil {
 			return nil, "", err
 		}
-		merged = mergeNodes(merged.Clone(), p.doc, nil)
+		merged = mergeNodes(merged, p.doc, nil)
 	}
 	merged = clean(merged)
 	if merged == nil {
